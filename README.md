@@ -46,17 +46,18 @@ python lanchat.py --name Bob --port 5002 --bcast 127.255.255.255
 
 ## Các lệnh
 
-| Lệnh | Mô tả |
-|------|-------|
-| `/list` | Xem danh sách người đang online (kèm trạng thái & số tin chưa đọc) |
-| `/chat <tên\|số>` | Mở phiên chat với peer (tên hoặc số thứ tự trong `/list`) |
-| `/leave` | Rời phiên chat hiện tại, trở về sảnh chính |
-| `/send <đường_dẫn>` | Gửi file cho peer đang trong phiên chat |
-| `/status <online\|away>` | Đổi trạng thái của bản thân |
-| `/help` | Hiện hướng dẫn lệnh |
-| `/quit` | Thoát chương trình (gửi BYE, dọn dẹp luồng) |
+Có **7 lệnh bắt đầu bằng `/`** và **1 thao tác nhập văn bản thường** để gửi tin nhắn:
 
-> Khi đang trong phiên chat (`/chat`), gõ văn bản bình thường để gửi tin nhắn.
+| # | Lệnh / Thao tác | Ngữ cảnh | Mô tả |
+|---|-----------------|----------|-------|
+| 1 | `/list` | Mọi nơi | Xem danh sách peer đang online (kèm trạng thái & số tin chưa đọc) |
+| 2 | `/chat <tên\|số>` | Sảnh chính | Mở phiên chat với peer (theo tên hoặc số thứ tự trong `/list`) |
+| 3 | `/leave` | Trong phiên chat | Rời phiên chat, trở về sảnh chính |
+| 4 | `/send <đường_dẫn>` | Trong phiên chat | Gửi file cho peer đang chat |
+| 5 | `/status <online\|away>` | Mọi nơi | Đổi trạng thái của bản thân |
+| 6 | `/help` | Mọi nơi | Hiện hướng dẫn lệnh |
+| 7 | `/quit` | Mọi nơi | Thoát chương trình (gửi BYE, dọn dẹp luồng) |
+| — | *(văn bản thường)* | Trong phiên chat | Gửi tin nhắn trực tiếp cho peer đang chat |
 
 ## Cấu trúc dự án
 
@@ -69,7 +70,7 @@ p2p-chat/
 ├── discovery.py        # UDP Announcer + Listener (HELLO/BYE, SO_REUSEADDR)
 ├── tcp_chat.py         # TCP Server lâu dài, phân loại gói MSG/FILE/BYE, quản lý unread
 ├── file_transfer.py    # Gửi/nhận file (luồng nền, tiến độ %, xử lý đứt kết nối)
-├── lanchat.py          # Điểm khởi động: argparse, prompt_toolkit, 7 lệnh CLI
+├── lanchat.py          # Điểm khởi động: argparse, prompt_toolkit, 7 lệnh /lệnh + nhập văn bản thường để gửi tin
 └── downloads/
     └── .gitkeep        # Giữ thư mục rỗng trên GitHub
 ```
