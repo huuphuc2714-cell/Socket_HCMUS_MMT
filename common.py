@@ -31,35 +31,20 @@ TCP_BYE  = "BYE"
 
 def tcp_send_frame(sock, payload: str):
     """Đóng gói payload (str) thành frame có 4-byte length header và gửi qua sock."""
-    data = payload.encode("utf-8")
-    header = struct.pack(">I", len(data))
-    sock.sendall(header + data)
+    # TODO: Mã hóa payload sang UTF-8, đóng gói 4-byte big-endian length header và gửi qua sock
+    pass
 
 
 def tcp_recv_frame(sock) -> str | None:
     """Đọc 1 frame hoàn chỉnh từ sock, trả về payload str hoặc None nếu kết nối đóng."""
-    raw_len = _recv_exact(sock, 4)
-    if raw_len is None:
-        return None
-    length = struct.unpack(">I", raw_len)[0]
-    data = _recv_exact(sock, length)
-    if data is None:
-        return None
-    return data.decode("utf-8")
+    # TODO: Đọc 4-byte length header, đọc đủ độ dài payload rồi giải mã UTF-8
+    pass
 
 
 def _recv_exact(sock, n: int) -> bytes | None:
     """Đọc đúng n byte từ sock; trả về None nếu kết nối đóng."""
-    buf = b""
-    while len(buf) < n:
-        try:
-            chunk = sock.recv(n - len(buf))
-        except OSError:
-            return None
-        if not chunk:
-            return None
-        buf += chunk
-    return buf
+    # TODO: Lặp recv cho đến khi đủ n byte hoặc kết nối đóng
+    pass
 
 
 # Khóa đồng bộ màn hình console để tin nhắn đến không làm vỡ dòng đang gõ
@@ -68,8 +53,8 @@ console_lock = threading.Lock()
 
 def safe_print(message: str):
     """In ra console an toàn (dùng khi chưa tích hợp prompt_toolkit)."""
-    with console_lock:
-        print(f"\r{message}")
+    # TODO: Dùng console_lock để in message an toàn giữa các luồng
+    pass
 
 
 @dataclass
@@ -91,72 +76,57 @@ class _PeerMessages:
 class MessageStore:
     """Lưu tin nhắn theo từng peer, theo dõi số unread (thread-safe)."""
     def __init__(self):
-        self._store: dict[str, _PeerMessages] = {}
-        self._lock = threading.Lock()
+        # TODO: Khởi tạo _store và _lock
+        pass
 
     def add_message(self, peer_name: str, text: str, is_unread: bool = True):
-        with self._lock:
-            if peer_name not in self._store:
-                self._store[peer_name] = _PeerMessages()
-            entry = self._store[peer_name]
-            entry.messages.append(text)
-            if is_unread:
-                entry.unread += 1
+        # TODO: Thêm tin nhắn vào hàng đợi của peer_name và tăng unread nếu is_unread=True
+        pass
 
     def get_messages(self, peer_name: str) -> list[str]:
         """Lấy danh sách tin nhắn và đánh dấu đã đọc."""
-        with self._lock:
-            if peer_name not in self._store:
-                return []
-            entry = self._store[peer_name]
-            entry.unread = 0
-            return list(entry.messages)
+        # TODO: Trả về danh sách tin nhắn của peer_name và reset unread về 0
+        pass
 
     def get_unread_count(self, peer_name: str) -> int:
-        with self._lock:
-            return self._store.get(peer_name, _PeerMessages()).unread
+        # TODO: Trả về số tin nhắn chưa đọc của peer_name
+        pass
 
     def mark_read(self, peer_name: str):
-        with self._lock:
-            if peer_name in self._store:
-                self._store[peer_name].unread = 0
+        # TODO: Đặt lại unread của peer_name về 0
+        pass
 
 
 class PeerManager:
     """Quản lý danh sách người dùng online (an toàn đa luồng)."""
     def __init__(self):
-        self._peers: dict[str, Peer] = {}
-        self._lock = threading.Lock()
+        # TODO: Khởi tạo _peers và _lock
+        pass
 
     def update_peer(self, username: str, ip: str, tcp_port: int, status: str = "online"):
-        with self._lock:
-            self._peers[username] = Peer(username, ip, tcp_port, time.time(), status)
+        # TODO: Thêm hoặc cập nhật thông tin Peer kèm thời gian last_seen hiện tại
+        pass
 
     def remove_peer(self, username: str):
-        with self._lock:
-            self._peers.pop(username, None)
+        # TODO: Xóa peer theo username
+        pass
 
     def remove_expired_peers(self) -> list[str]:
         """Xóa peer timeout; trả về danh sách tên đã xóa."""
-        now = time.time()
-        with self._lock:
-            expired = [u for u, p in self._peers.items() if now - p.last_seen > PEER_TIMEOUT]
-            for u in expired:
-                del self._peers[u]
-        return expired
+        # TODO: Kiểm tra các peer quá PEER_TIMEOUT, xóa và trả về danh sách username đã xóa
+        pass
 
     def get_peer(self, username: str) -> Peer | None:
-        with self._lock:
-            return self._peers.get(username)
+        # TODO: Lấy đối tượng Peer theo username
+        pass
 
     def list_peers(self) -> list[Peer]:
-        with self._lock:
-            return list(self._peers.values())
+        # TODO: Trả về danh sách toàn bộ Peer đang online
+        pass
 
     def set_status(self, username: str, status: str):
-        with self._lock:
-            if username in self._peers:
-                self._peers[username].status = status
+        # TODO: Cập nhật trạng thái ("online" | "away") cho peer
+        pass
 
 
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
