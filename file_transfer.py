@@ -4,21 +4,37 @@ import threading
 
 from common import DOWNLOAD_DIR, CHUNK_SIZE, safe_print
 
-
+# Chưa xử lý kiểm tra trùng tên file
 def _resolve_dest_path(save_dir: str, filename: str) -> str:
     """Tự động đổi tên nếu trùng file trong thư mục đích."""
     # TODO: Kiểm tra file tồn tại trong save_dir; nếu trùng thì thêm hậu tố (1), (2), ...
-    pass
+    file_name = os.path.basename(filename)
+    return os.path.join(save_dir, file_name)
 
 
 # ---------------------------------------------------------------------------
 # Gửi file (chạy trên luồng nền)
 # ---------------------------------------------------------------------------
 
+# Chưa xử lý hiển thị tiến độ 
 def _send_file_worker(sock, filepath: str, filesize: int, peer_name: str):
     """Gửi nội dung file qua socket đã mở (socket đã gửi header trước đó)."""
     # TODO: Đọc file theo từng CHUNK_SIZE, gửi qua sock, hiển thị tiến độ % và đóng socket khi xong
-    pass
+    try:
+        with open(filepath, 'rb') as file : 
+            while True:
+                chunk = file.read(CHUNK_SIZE)
+
+                if not chunk:
+                    break 
+
+                sock.sendall(chunk)
+        safe_print(f"Da gui file cho {peer_name} thanh cong")
+    except Exception as e:
+        safe_print(f"Gui file that bai")
+        safe_print(f"Loi {e}")
+    finally:
+        sock.close()
 
 
 def send_file(ip: str, port: int, sender: str, peer_name: str, filepath: str) -> bool:
