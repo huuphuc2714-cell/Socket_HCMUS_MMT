@@ -28,24 +28,50 @@ TCP_MSG  = "MSG"
 TCP_FILE = "FILE"
 TCP_BYE  = "BYE"
 
+_FRAME_LENGTH=struct.Struct("!I")
+MAX_FRAME_BYTES=1024*1024
 
 def tcp_send_frame(sock, payload: str):
     """Đóng gói payload (str) thành frame có 4-byte length header và gửi qua sock."""
-    # TODO: Mã hóa payload sang UTF-8, đóng gói 4-byte big-endian length header và gửi qua sock
-    pass
+    data=payload.encode("utf-8")
+
+    if len(data)>MAX_FRAME_BYTES:
+        raise ValueError("Khung TCP vượt giới hạn 1 MiB")
+
+    header=_FRAME_LENGTH.pack(len(data))
+    sock.sendall(header + data)
 
 
 def tcp_recv_frame(sock) -> str | None:
     """Đọc 1 frame hoàn chỉnh từ sock, trả về payload str hoặc None nếu kết nối đóng."""
-    # TODO: Đọc 4-byte length header, đọc đủ độ dài payload rồi giải mã UTF-8
-    pass
+    header=_recv_exact(sock,_FRAME_LENGTH.size)
+    if header is None:
+        return None
+
+    length,=_FRAME_LENGTH.unpack(header)
+    if length > MAX_FRAME_BYTES:
+        raise ValueError("Khung TCP vượt giới hạn 1 MiB")
+    data=_recv_exact(sock,length)
+    if data is None:
+        raise ConnectionError("Mất kết nối sau khi nhận header")
+
+    return data.decode("utf-8")
 
 
 def _recv_exact(sock, n: int) -> bytes | None:
     """Đọc đúng n byte từ sock; trả về None nếu kết nối đóng."""
-    # TODO: Lặp recv cho đến khi đủ n byte hoặc kết nối đóng
-    pass
+    data=bytearray()
 
+    while len(data) < n:
+        remaining=n-len(data)
+        chunk=sock.recv(min(remaining,65536))
+
+        if not chunk:
+            if not data:
+                return None
+            raise ConnectionError(f"Mới nhận {len(data)}/{n} byte thì mất kết nối")
+        data.extend(chunk)
+    return bytes(data)
 
 # Khóa đồng bộ màn hình console để tin nhắn đến không làm vỡ dòng đang gõ
 console_lock = threading.Lock()
@@ -53,8 +79,8 @@ console_lock = threading.Lock()
 
 def safe_print(message: str):
     """In ra console an toàn (dùng khi chưa tích hợp prompt_toolkit)."""
-    # TODO: Dùng console_lock để in message an toàn giữa các luồng
-    pass
+    with console_lock:
+        print(message,flush=True)
 
 
 @dataclass
