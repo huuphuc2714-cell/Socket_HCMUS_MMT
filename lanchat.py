@@ -156,7 +156,7 @@ def cmd_status(new_status: str):
 def cmd_help():
     _display(
         "/list              Xem những người trong LAN\n"
-        "/chat <tên hoặc số> Mở cuộc trò chuyện, ví dụ /chat Bob\n"
+        "/chat <tên|số> Mở cuộc trò chuyện, ví dụ /chat Bob\n"
         "/leave             Trở về sảnh\n"
         "/send <đường dẫn>   Gửi file cho người đang chat\n"
         "/status online     Đặt trạng thái online\n"
