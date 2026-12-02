@@ -12,6 +12,7 @@ Ví dụ test trên 1 máy:
 
 import argparse
 import threading
+from contextlib import nullcontext
 
 from common import PeerManager, MessageStore, safe_print
 import discovery
@@ -25,7 +26,6 @@ try:
 except ImportError:
     HAS_PROMPT_TOOLKIT = False
 
-
 # ---------------------------------------------------------------------------
 # Trạng thái phiên chat
 # ---------------------------------------------------------------------------
@@ -36,23 +36,34 @@ _my_name: str = ""
 _status_ref: list = ["online"]          # dùng chung với discovery
 _broadcast_addr: str = "255.255.255.255"
 
+# Ghi nhớ thứ tự vừa hiện trên /list để /chat 1 chọn đúng người.
+_listed_names: list[str] = []
 
 def _get_peer_by_name_or_number(query: str):
     """Tìm Peer theo tên hoặc số thứ tự (1-based) trong /list."""
-    # TODO: Tìm peer theo chỉ số 1-based nếu query là số, ngược lại tìm theo tên
-    pass
+    query = query.strip()
+
+    if query.isascii() and query.isdigit():
+        number = int(query)
+        if 1 <= number <= len(_listed_names):
+            name = _listed_names[number - 1]
+            return _peer_manager.get_peer(name)
+        return None
+
+    return _peer_manager.get_peer(query)
 
 
 def _on_peer_event(event: str, peer_name: str):
     """Callback khi discovery phát hiện peer online/offline."""
-    # TODO: Thông báo peer online/offline ra màn hình
-    pass
+    if event == "online":
+        _display(f"[LAN] {peer_name} vừa online.")
+    elif event == "offline":
+        _display(f"[LAN] {peer_name} đã offline.")
 
 
 def _display(msg: str):
     """Hàm hiển thị tin nhắn (thay thế bằng prompt_toolkit nếu có)."""
-    # TODO: Hiển thị tin nhắn an toàn lên giao diện
-    pass
+    safe_print(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -60,33 +71,164 @@ def _display(msg: str):
 # ---------------------------------------------------------------------------
 
 def cmd_list():
-    # TODO: Hiển thị danh sách các peer đang online kèm trạng thái và số tin unread
-    pass
+    """Hiện các peer mà discovery đang nhìn thấy."""
+    peers = sorted(_peer_manager.list_peers(), key=lambda p: p.username.casefold())
+    _listed_names.clear()
+
+    if not peers:
+        _display("Chưa tìm thấy ai trong mạng LAN.")
+        return
+
+    for number, peer in enumerate(peers, start=1):
+        _listed_names.append(peer.username)
+        unread = _message_store.get_unread_count(peer.username)
+        unread_text = "?" if unread is None else str(unread)
+        _display(
+            f"{number}. {peer.username} [{peer.status}] "
+            f"{peer.ip}:{peer.tcp_port} | Chưa đọc: {unread_text}"
+        )
 
 
 def cmd_chat(query: str):
-    # TODO: Mở phiên chat với peer, đặt _current_peer_name và in lịch sử tin nhắn unread
-    pass
+    """Mở cuộc trò chuyện với một peer."""
+    global _current_peer_name
+
+    peer = _get_peer_by_name_or_number(query)
+    if peer is None:
+        _display("Chưa tìm thấy người này. Gõ /list để xem lại.")
+        return
+
+    _current_peer_name = peer.username
+    tcp_chat.set_current_chat(peer.username)
+    _display(f"Đang chat với {peer.username}. Gõ /leave để về sảnh.")
+
+    # Theo khung common.py, get_messages() cũng đánh dấu đã đọc.
+    history = _message_store.get_messages(peer.username)
+    if history:
+        for line in history:
+            _display(line)
 
 
 def cmd_leave():
-    # TODO: Rời phiên chat hiện tại về sảnh chính
-    pass
+    """Trở về sảnh, vẫn tiếp tục nhận thông báo."""
+    global _current_peer_name
+
+    if _current_peer_name is None:
+        _display("Bạn đang ở sảnh.")
+        return
+
+    _current_peer_name = None
+    tcp_chat.set_current_chat(None)
+    _display("Đã về sảnh.")
 
 
 def cmd_send_file(filepath: str):
-    # TODO: Gửi file cho peer đang trong phiên chat hiện tại
-    pass
+    """Gửi file cho người đang chat."""
+    if _current_peer_name is None:
+        _display("Hãy mở cuộc trò chuyện bằng /chat trước.")
+        return
+
+    peer = _peer_manager.get_peer(_current_peer_name)
+    if peer is None:
+        _display(f"{_current_peer_name} đang offline.")
+        return
+
+    started = file_transfer.send_file(
+        peer.ip, peer.tcp_port, _my_name, peer.username, filepath
+    )
+    if started:
+        _display(f"Đã bắt đầu gửi file cho {peer.username}.")
+    else:
+        _display("Chưa gửi được file. Kiểm tra đường dẫn và kết nối.")
 
 
 def cmd_status(new_status: str):
-    # TODO: Đổi trạng thái bản thân ("online" | "away")
-    pass
+    """Đổi trạng thái được phát trong gói HELLO kế tiếp."""
+    new_status = new_status.strip().lower()
+    if new_status not in ("online", "away"):
+        _display("Cách dùng: /status online hoặc /status away")
+        return
+
+    _status_ref[0] = new_status
+    _display(f"Trạng thái của bạn: {new_status}")
 
 
 def cmd_help():
-    # TODO: In hướng dẫn các lệnh hỗ trợ
-    pass
+    _display(
+        "/list              Xem những người trong LAN\n"
+        "/chat <tên hoặc số> Mở cuộc trò chuyện, ví dụ /chat Bob\n"
+        "/leave             Trở về sảnh\n"
+        "/send <đường dẫn>   Gửi file cho người đang chat\n"
+        "/status online     Đặt trạng thái online\n"
+        "/status away       Đặt trạng thái away\n"
+        "/help              Xem các lệnh\n"
+        "/quit              Thoát chương trình\n"
+        "Khi đang chat, gõ nội dung rồi nhấn Enter để gửi."
+    )
+
+
+def _send_chat_message(text: str):
+    """Gửi qua TCP rồi lưu tin gửi thành công vào lịch sử."""
+    if _current_peer_name is None:
+        _display("Bạn đang ở sảnh. Gõ /list rồi /chat <tên> để nhắn tin.")
+        return
+
+    peer = _peer_manager.get_peer(_current_peer_name)
+    if peer is None:
+        _display(f"{_current_peer_name} đang offline.")
+        return
+
+    sent = tcp_chat.send_message(
+        peer.ip, peer.tcp_port, _my_name, peer.username, text
+    )
+    if sent:
+        _message_store.add_message(
+            peer.username, f"{_my_name}: {text}", is_unread=False
+        )
+    else:
+        _display(f"Gửi tin nhắn cho {peer.username} thất bại.")
+
+
+def _process_command(cmd: str) -> bool:
+    """Trả về True để tiếp tục nhập, False để thoát."""
+    line = cmd.strip()
+    if not line:
+        return True
+
+    if not line.startswith("/"):
+        _send_chat_message(line)
+        return True
+
+    # Tách một lần để giữ nguyên đường dẫn hoặc tên có khoảng trắng.
+    parts = line.split(maxsplit=1)
+    command = parts[0].lower()
+    argument = parts[1] if len(parts) == 2 else ""
+
+    if command == "/quit":
+        return False
+    elif command == "/list":
+        cmd_list()
+    elif command == "/chat":
+        if argument:
+            cmd_chat(argument)
+        else:
+            _display("Cách dùng: /chat <tên hoặc số trên /list>")
+    elif command == "/leave":
+        cmd_leave()
+    elif command == "/send":
+        filepath = argument.strip('"')
+        if filepath:
+            cmd_send_file(filepath)
+        else:
+            _display('Cách dùng: /send "D:\\Tai lieu\\bai tap.pdf"')
+    elif command == "/status":
+        cmd_status(argument)
+    elif command == "/help":
+        cmd_help()
+    else:
+        _display("Lệnh chưa hợp lệ. Gõ /help để xem các lệnh.")
+
+    return True
 
 
 def _send_chat_message(text: str):
@@ -106,9 +248,68 @@ def _process_command(cmd: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def main():
-    # TODO: Parse tham số (--name, --port, --bcast), khởi tạo server TCP, UDP discovery và vòng lặp nhập lệnh
-    pass
+    global _my_name, _broadcast_addr, _peer_manager, _message_store
 
+    parser = argparse.ArgumentParser(description="Chat trong mạng LAN")
+    parser.add_argument("--name", required=True, help="Tên hiển thị")
+    parser.add_argument("--port", type=int, default=5001, help="Cổng TCP")
+    parser.add_argument("--bcast", default="255.255.255.255")
+    args = parser.parse_args()
+
+    _my_name = args.name.strip()
+    if not _my_name or "|" in _my_name or _my_name.isdecimal():
+        parser.error("--name cần có nội dung, không chứa | và không chỉ gồm số.")
+    if not 1 <= args.port <= 65535:
+        parser.error("--port phải nằm trong khoảng 1 đến 65535.")
+
+    _broadcast_addr = args.bcast
+    _peer_manager = PeerManager()
+    _message_store = MessageStore()
+    stop_event = threading.Event()
+    workers = []
+
+    try:
+        tcp_chat.init_tcp(_message_store, _display)
+        tcp_chat.start_tcp_server(args.port, file_transfer.receive_file, stop_event)
+
+        workers = discovery.start_discovery(
+            username=_my_name,
+            tcp_port=args.port,
+            peer_manager=_peer_manager,
+            stop_event=stop_event,
+            status_ref=_status_ref,
+            broadcast_addr=_broadcast_addr,
+            on_peer_event=_on_peer_event,
+        )
+
+        session = PromptSession() if HAS_PROMPT_TOOLKIT else None
+        output_context = patch_stdout() if session is not None else nullcontext()
+
+        with output_context:
+            _display(f"Đã vào LAN Chat với tên {_my_name}. Gõ /help để xem lệnh.")
+            while True:
+                location = _current_peer_name or "sảnh"
+                prompt = f"[{_my_name} | {location}] > "
+                line = session.prompt(prompt) if session is not None else input(prompt)
+                if not _process_command(line):
+                    break
+
+    except (KeyboardInterrupt, EOFError):
+        pass
+    except OSError as error:
+        _display(f"Lỗi mạng: {error}")
+    finally:
+        stop_event.set()
+        for worker in workers:
+            worker.join(timeout=1)
+
+        if workers:
+            try:
+                discovery.send_bye(_my_name, _broadcast_addr)
+            except OSError as error:
+                _display(f"Gửi BYE thất bại: {error}")
+
+        _display("Đã thoát LAN Chat.")
 
 if __name__ == "__main__":
     main()
