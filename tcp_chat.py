@@ -1,6 +1,8 @@
+from logging import raiseExceptions
 import socket
 import threading
 from dataclasses import dataclass, field
+from types import NoneType
 from typing import Callable
 
 from common import (
@@ -19,7 +21,7 @@ class _Link:
 _links: dict[socket.socket, _Link]={}
 # Kết nối TCP lâu dài: username -> socket
 _active_connections: dict[str, list[socket.socket]] = {}
-_conn_lock = threading.Lock()     # Khóa bảo vệ danh sách và trạng thái dùng chung
+_conn_lock = threading.RLock()     # Khóa bảo vệ danh sách và trạng thái dùng chung
 
 _local_name: str | None = None   
 # Peer đang được mở phiên chat (None = ở sảnh chính)
@@ -33,7 +35,7 @@ _message_store: MessageStore | None = None
 _on_display: Callable[[str], None] = safe_print
 _stop_event: threading.Event | None = None
 
-def init_tcp(message_store: MessageStore | None, on_display: Callable[[str], None] = None, *, my_name=None):
+def init_tcp(message_store: MessageStore | None, on_display: Callable[[str], None] = None):
     """Khởi tạo tham chiếu toàn cục cho tcp_chat module."""
     # TODO: Lưu tham chiếu _message_store và _on_display
     global _message_store,_on_display,_local_name       #các phép gán bên dưới cập nhật biến của module(tcp_chat.py)
@@ -92,11 +94,12 @@ def _close_socket(sock: socket.socket):
 
 # xóa thông tin trong bảng
 def _discard(link: _Link) -> bool:
+    # bỏ đúng socket này,trả về true nếu là kết nối cuối cùng
     with _conn_lock:
-        _link.pop(link.sock,None)
+        _links.pop(link.sock,None)
         sockets=_active_connections.get(link.peer)
         if not sockets or link.sock not in sockets:
-            return false
+            return False
         sockets.remove(link.sock)
         if sockets:
             return False
@@ -136,11 +139,11 @@ def _handle_connection(conn: socket.socket, addr, on_file_conn: Callable):
         if link is None:
             link=_Link(conn,None)
             _links[conn]=link
-        try:
-            while True:
-                payload=tcp_recv_frame(link.sock)
-                if payload is None:
-                    break
+    try:
+        while True:
+            payload=tcp_recv_frame(link.sock)
+            if payload is None:
+                break
 
             kind,sep,body=payload.partition("|")
             if not sep:
@@ -162,13 +165,13 @@ def _handle_connection(conn: socket.socket, addr, on_file_conn: Callable):
                 link.peer=sender
                 _register_conn(sender,conn)
             _route_incoming_message(sender,text)
-        except (OSError, ValueError) as err:
-            _on_display(f"[TCP] {err}")
-        finally:
-            was_last_connection=_discard(link)
-            _close_socket(link.sock)
-            if was_last_connection:
-                _on_display(f"[*] Đã đóng kết nối với {link.peer}")
+    except (OSError, ValueError) as err:
+        _on_display(f"[TCP] {err}")
+    finally:
+        was_last_connection=_discard(link)
+        _close_socket(link.sock)
+        if was_last_connection:
+            _on_display(f"[*] Đã đóng kết nối với {link.peer}")
 
 
 def _route_incoming_message(sender_name: str, text: str):
@@ -181,6 +184,27 @@ def _route_incoming_message(sender_name: str, text: str):
             display_text= "[Tin đến] " + display_text
         _on_display(display_text)
 
+def _start_receiver(sock: socket.socket,addr,peer:str|None,on_file_conn):
+    link=_Link(sock,peer)
+    link.recevier=threading.Thread(
+        target=_handle_connection,
+        args=(sock,addr,on_file_conn),
+        daemon=True,
+    )
+    with _conn_lock:
+        if _stop_event is not None and _stop_event.is_set():
+            _close_socket(sock)
+            raise ConnectionError("TCP đang dừng")
+        _links[sock]=link
+        if peer is not None:
+            _register_conn(peer,sock)
+        try:
+            link.recevier.start()
+        except RuntimeError:
+            _discard(link)
+            _close_socket(sock)
+            raise
+
 def start_tcp_server(
     tcp_port: int,
     on_file_conn: Callable,
@@ -191,23 +215,101 @@ def start_tcp_server(
     Mỗi kết nối đến được tách ra 1 thread riêng (one thread per connection).
     """
     # TODO: Khởi chạy thread server bind 0.0.0.0:tcp_port, accept kết nối và tạo thread _handle_connection
-    pass
+    global _stop_event
+    listener=socket.create_server(("0.0.0.0",tcp_port),family=socket.AF_INET)
+    listener.settimeout(0.2)
+    _stop_event=stop_event
+
+    def accept_loop():
+        try:
+            with listener:
+                while not stop_event.is_set():
+                    try:
+                        sock,address=listener.accept()
+                    except socket.timeout:
+                        continue
+                    _start_receiver(sock,address,None,on_file_conn)
+        except OSError as err:
+            if not stop_event.is_set():
+                _on_display(f"[TCP] lỗi lắng nghe: {err}")
+        finally:
+            stop_event.set()
+            with _conn_lock:
+                remaining=list(_links.values())
+            for link in remaining:
+                _close_socket(link.sock)
+            for link in remaining:
+                if link.recevier is not None:
+                    link.recevier.join()
+    address=listener.getsockname()   #(ip,port)
+    port=address[1]
+    thread=threading.Thread(target=accept_loop,name="tcp-accept",daemon=True)
+    thread.start()
+    _on_display(f"[*] TCP lắng nghe cổng {port}")
+    return thread
 
 
 # ---------------------------------------------------------------------------
 # Gửi tin nhắn / mở kết nối lâu dài
 # ---------------------------------------------------------------------------
 
+def _dial(ip:str,port:int)->socket.socket:
+    sock=socket.create_connection((ip,port),timeout=3)
+    sock.settimeout(None)
+    return sock
+
 def _get_or_create_conn(ip: str, port: int, peer_name: str) -> socket.socket | None:
     """Lấy kết nối hiện có hoặc tạo mới đến (ip, port)."""
     # TODO: Kiểm tra _active_connections; nếu chưa có thì connect tới (ip, port) và lưu lại
-    pass
+    try:
+        _check_name(peer_name)
+        sock=get_active_conn(peer_name)
+        if sock is None:
+            sock=_dial(ip,port)
+            _start_receiver(sock,(ip,port),peer_name,None)
+        return sock
+    except (OSError,ValueError,OverflowError) as err:
+        _on_display(f"[TCP] Không mở được chat với {peer_name}:err")
+        return None
+
+def open_chat(ip:str,port:int,peer_name:str)->bool:
+    sock=_get_or_create_conn(ip,port,peer_name)
+    if sock is None:
+        return False
+    set_current_chat(peer_name)
+    return True
 
 
 def send_message(ip: str, port: int, sender: str, peer_name: str, text: str) -> bool:
     """Gửi tin nhắn TCP qua kết nối lâu dài đến peer_name."""
     # TODO: Lấy/tạo kết nối tới peer_name và gửi frame MSG|<sender>|<text>
-    pass
+    global _local_name
+    link=None
+    try:
+        _check_name(sender)
+        if _local_name is not None and sender!=_local_name:
+            raise ValueError("Tên người gửi khác tên đã khởi tạo")
+        sock=_get_or_create_conn(ip,port,peer_name)
+        if sock is None:
+            return False
+        with _conn_lock:
+            link=_links.get(sock)
+        if link is None:
+            raise ConnectionError("Peer đã đóng kết nối")
+        _local_name=sender
+        with link.write_lock:
+            payload=f"{TCP_MSG}|{sender}|{text}"
+            tcp_send_frame(link.sock,payload)
+        return True
+    except OSError as err:
+        if link is not None:
+            _discard(link)
+            _close_socket(link.sock)
+        _on_display(f"[TCP] gửi cho {peer_name} thất bại: {err}")
+    except (ValueError,OverflowError) as err:
+        _on_display(f"[TCP] {err}")
+    return False
+
 
 
 def send_file_header(ip: str, port: int, sender: str, peer_name: str,
@@ -217,10 +319,42 @@ def send_file_header(ip: str, port: int, sender: str, peer_name: str,
     Trả về socket để file_transfer tiếp tục gửi dữ liệu.
     """
     # TODO: Mở kết nối TCP mới tới (ip, port), gửi frame FILE|<sender>|<filename>|<filesize> và trả về socket
-    pass
+    sock=None
+    try:
+        _check_name(sender)
+        body=f"{sender}|{filename}|{filesize}"
+        _file_metadata(body)
+        sock=_dial(ip,port)
+        payload=f"{TCP_FILE}|{body}"
+        tcp_send_frame(sock,payload)
+        return sock
+    except (OSError,ValueError,OverflowError) as err:
+        if sock is not None:
+            _close_socket(sock)
+        _on_display(f"[TCP] Không gửi được header FILE cho {peer_name}: {err}")
+        return None
+
 
 
 def close_conn(peer_name: str):
     """Gửi BYE và đóng kết nối TCP đến peer_name."""
     # TODO: Gửi frame BYE, đóng socket và xóa peer_name khỏi _active_connections
-    pass
+    global _current_peer
+    with _conn_lock:
+        closing=_remove_conn(peer_name)
+        if _current_peer==peer_name:
+            _current_peer=None
+    for sock in closing:
+        with _conn_lock:
+            link=_links.get(sock)
+        if link is None:
+            continue     #luong nhan da dong socket nay
+        with link.write_lock:
+            try:
+                if _local_name is not None:
+                    tcp_send_frame(link.sock,f"{TCP_BYE}|{_local_name}")
+            except OSError:
+                pass 
+            finally:
+                _close_socket(link.sock)
+
