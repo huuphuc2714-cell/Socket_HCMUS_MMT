@@ -35,12 +35,12 @@ _message_store: MessageStore | None = None
 _on_display: Callable[[str], None] = safe_print
 _stop_event: threading.Event | None = None
 
-def init_tcp(message_store: MessageStore | None, on_display: Callable[[str], None] = None):
+def init_tcp(message_store: MessageStore | None, on_display: Callable[[str], None] = None, local_name: str | None = None):
     """Khởi tạo tham chiếu toàn cục cho tcp_chat module."""
     # TODO: Lưu tham chiếu _message_store và _on_display
     global _message_store,_on_display,_local_name       #các phép gán bên dưới cập nhật biến của module(tcp_chat.py)
     _message_store=message_store
-    _local_name=None
+    _local_name=local_name
     set_current_chat(None)
     if on_display:
         _on_display=on_display
@@ -178,11 +178,15 @@ def _route_incoming_message(sender_name: str, text: str):
     """Phân luồng tin nhắn đến: hiển thị ngay hoặc lưu vào unread."""
     # TODO: Nếu đang chat với sender_name thì hiển thị ngay, ngược lại lưu vào _message_store (unread) và thông báo
     with _conn_lock:
-        current=_current_peer
-        display_text=f"[{sender_name}] {text}"
-        if current and current!= sender_name:
-            display_text= "[Tin đến] " + display_text
-        _on_display(display_text)
+        unread = sender_name != _current_peer
+        line = f"{sender_name} → {_local_name or 'me'} > {text}"
+        if _message_store is not None:
+            _message_store.add_message(sender_name, line, is_unread=unread)
+            if unread:
+                count = _message_store.get_unread_count(sender_name)
+                line = f"[Tin mới] {sender_name} · {count} chưa đọc · /chat {sender_name}"
+        _on_display(line)
+
 
 def _start_receiver(sock: socket.socket,addr,peer:str|None,on_file_conn):
     link=_Link(sock,peer)
