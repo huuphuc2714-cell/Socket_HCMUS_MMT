@@ -28,7 +28,6 @@ TCP_MSG  = "MSG"
 TCP_FILE = "FILE"
 TCP_BYE  = "BYE"
 
-
 def tcp_send_frame(sock, payload: str):
     """Đóng gói payload (str) thành frame có 4-byte length header và gửi qua sock."""
     # TODO: Mã hóa payload sang UTF-8, đóng gói 4-byte big-endian length header và gửi qua sock
@@ -63,6 +62,7 @@ def _recv_exact(sock, n: int) -> bytes | None:
             return None
         buf += chunk
     return buf
+
 
 
 # Khóa đồng bộ màn hình console để tin nhắn đến không làm vỡ dòng đang gõ
