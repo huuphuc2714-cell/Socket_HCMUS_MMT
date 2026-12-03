@@ -231,18 +231,6 @@ def _process_command(cmd: str) -> bool:
     return True
 
 
-def _send_chat_message(text: str):
-    """Gửi tin nhắn cho peer đang trong phiên chat."""
-    # TODO: Gửi tin nhắn TCP tới _current_peer_name và lưu vào _message_store
-    pass
-
-
-def _process_command(cmd: str) -> bool:
-    """Xử lý 1 dòng lệnh. Trả về False nếu cần thoát."""
-    # TODO: Phân tích lệnh (/list, /chat, /leave, /send, /status, /help, /quit hoặc tin nhắn thường)
-    pass
-
-
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
