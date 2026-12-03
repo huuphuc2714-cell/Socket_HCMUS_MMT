@@ -16,6 +16,7 @@ class _Link:
     sock: socket.socket
     peer: str | None
     write_lock: threading.Lock=field(default_factory=threading.Lock)
+    closing: bool = False
     recevier: threading.Thread | None = None
 
 _links: dict[socket.socket, _Link]={}
@@ -35,12 +36,12 @@ _message_store: MessageStore | None = None
 _on_display: Callable[[str], None] = safe_print
 _stop_event: threading.Event | None = None
 
-def init_tcp(message_store: MessageStore | None, on_display: Callable[[str], None] = None):
+def init_tcp(message_store: MessageStore | None, on_display: Callable[[str], None] = None, local_name: str | None = None):
     """Khởi tạo tham chiếu toàn cục cho tcp_chat module."""
     # TODO: Lưu tham chiếu _message_store và _on_display
     global _message_store,_on_display,_local_name       #các phép gán bên dưới cập nhật biến của module(tcp_chat.py)
     _message_store=message_store
-    _local_name=None
+    _local_name=local_name
     set_current_chat(None)
     if on_display:
         _on_display=on_display
@@ -54,6 +55,10 @@ def set_current_chat(peer_name: str | None):
     global _current_peer
     with _conn_lock:
         _current_peer=peer_name
+
+def current_chat():
+    with _conn_lock:
+        return _current_peer
 
 def _check_name(name: str):
     if not name:
@@ -103,6 +108,8 @@ def _discard(link: _Link) -> bool:
         sockets.remove(link.sock)
         if sockets:
             return False
+        if current_chat() == link.peer:
+            set_current_chat(None)
         del _active_connections[link.peer]
         return True
 
@@ -165,12 +172,15 @@ def _handle_connection(conn: socket.socket, addr, on_file_conn: Callable):
                 link.peer=sender
                 _register_conn(sender,conn)
             _route_incoming_message(sender,text)
-    except (OSError, ValueError) as err:
+    except OSError as err:
+        if not link.closing and not (_stop_event and _stop_event.is_set()):
+            _on_display(f"[TCP] {err}")
+    except ValueError as err:
         _on_display(f"[TCP] {err}")
     finally:
         was_last_connection=_discard(link)
         _close_socket(link.sock)
-        if was_last_connection:
+        if was_last_connection and not (_stop_event and _stop_event.is_set()):
             _on_display(f"[*] Đã đóng kết nối với {link.peer}")
 
 
@@ -178,11 +188,15 @@ def _route_incoming_message(sender_name: str, text: str):
     """Phân luồng tin nhắn đến: hiển thị ngay hoặc lưu vào unread."""
     # TODO: Nếu đang chat với sender_name thì hiển thị ngay, ngược lại lưu vào _message_store (unread) và thông báo
     with _conn_lock:
-        current=_current_peer
-        display_text=f"[{sender_name}] {text}"
-        if current and current!= sender_name:
-            display_text= "[Tin đến] " + display_text
-        _on_display(display_text)
+        unread = sender_name != _current_peer
+        line = f"{sender_name} → {_local_name or 'me'} > {text}"
+        if _message_store is not None:
+            _message_store.add_message(sender_name, line, is_unread=unread)
+            if unread:
+                count = _message_store.get_unread_count(sender_name)
+                line = f"[Tin mới] {sender_name} · {count} chưa đọc · /chat {sender_name}"
+        _on_display(line)
+
 
 def _start_receiver(sock: socket.socket,addr,peer:str|None,on_file_conn):
     link=_Link(sock,peer)
@@ -276,7 +290,10 @@ def open_chat(ip:str,port:int,peer_name:str)->bool:
     sock=_get_or_create_conn(ip,port,peer_name)
     if sock is None:
         return False
-    set_current_chat(peer_name)
+    with _conn_lock:
+        if sock not in _links:
+            return False
+        set_current_chat(peer_name)
     return True
 
 
@@ -349,6 +366,7 @@ def close_conn(peer_name: str):
             link=_links.get(sock)
         if link is None:
             continue     #luong nhan da dong socket nay
+        link.closing = True
         with link.write_lock:
             try:
                 if _local_name is not None:

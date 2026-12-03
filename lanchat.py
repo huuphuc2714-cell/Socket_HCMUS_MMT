@@ -11,6 +11,7 @@ Ví dụ test trên 1 máy:
 """
 
 import argparse
+import shutil
 import threading
 from contextlib import nullcontext
 
@@ -29,7 +30,6 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Trạng thái phiên chat
 # ---------------------------------------------------------------------------
-_current_peer_name: str | None = None   # None = ở sảnh chính
 _peer_manager: PeerManager | None = None
 _message_store: MessageStore | None = None
 _my_name: str = ""
@@ -66,6 +66,11 @@ def _display(msg: str):
     safe_print(msg)
 
 
+def _show_panel(text: str):
+    rule = "=" * min(52, shutil.get_terminal_size().columns)
+    _display(f"\n{rule}\n{text}\n{rule}\n")
+
+
 # ---------------------------------------------------------------------------
 # Xử lý lệnh
 # ---------------------------------------------------------------------------
@@ -76,70 +81,71 @@ def cmd_list():
     _listed_names.clear()
 
     if not peers:
-        _display("Chưa tìm thấy ai trong mạng LAN.")
+        _show_panel("Peers · 0 người\n\nChưa tìm thấy ai trong mạng LAN.")
         return
 
+    rows = [f"Peers · {len(peers)} người", ""]
     for number, peer in enumerate(peers, start=1):
         _listed_names.append(peer.username)
         unread = _message_store.get_unread_count(peer.username)
         unread_text = "?" if unread is None else str(unread)
-        _display(
-            f"{number}. {peer.username} [{peer.status}] "
-            f"{peer.ip}:{peer.tcp_port} | Chưa đọc: {unread_text}"
-        )
+        rows.extend([
+            f"[{number:02d}]  {peer.username} · {peer.status}",
+            f"      {peer.ip}:{peer.tcp_port} · Chưa đọc: {unread_text}",
+            "",
+        ])
+    rows.append("Gõ /chat 1 để mở chat với người đầu tiên.")
+    _show_panel("\n".join(rows))
 
 
 def cmd_chat(query: str):
     """Mở cuộc trò chuyện với một peer."""
-    global _current_peer_name
 
     peer = _get_peer_by_name_or_number(query)
     if peer is None:
         _display("Chưa tìm thấy người này. Gõ /list để xem lại.")
         return
 
-    _current_peer_name = peer.username
-    tcp_chat.set_current_chat(peer.username)
-    _display(f"Đang chat với {peer.username}. Gõ /leave để về sảnh.")
+    if not tcp_chat.open_chat(peer.ip, peer.tcp_port, peer.username):
+        _display(f"Không kết nối được tới {peer.username}.")
+        return
+    _show_panel(f"Chat · {_my_name} → {peer.username}\nEnter để gửi · /leave để về Home")
 
     # Theo khung common.py, get_messages() cũng đánh dấu đã đọc.
-    history = _message_store.get_messages(peer.username)
-    if history:
-        for line in history:
+    unread = _message_store.get_unread_count(peer.username)
+    if unread:
+        _display(f"{unread} tin chưa đọc:")
+        for line in _message_store.get_messages(peer.username)[-unread:]:
             _display(line)
 
 
 def cmd_leave():
-    """Trở về sảnh, vẫn tiếp tục nhận thông báo."""
-    global _current_peer_name
+    """Trở về Home, vẫn tiếp tục nhận thông báo."""
 
-    if _current_peer_name is None:
-        _display("Bạn đang ở sảnh.")
+    peer_name = tcp_chat.current_chat()
+    if peer_name is None:
+        _display("Bạn đang ở Home.")
         return
 
-    _current_peer_name = None
-    tcp_chat.set_current_chat(None)
-    _display("Đã về sảnh.")
+    tcp_chat.close_conn(peer_name)
+    _show_panel("Home\n/list để xem ai online · /help để xem lệnh")
 
 
 def cmd_send_file(filepath: str):
     """Gửi file cho người đang chat."""
-    if _current_peer_name is None:
+    peer_name = tcp_chat.current_chat()
+    if peer_name is None:
         _display("Hãy mở cuộc trò chuyện bằng /chat trước.")
         return
 
-    peer = _peer_manager.get_peer(_current_peer_name)
+    peer = _peer_manager.get_peer(peer_name)
     if peer is None:
-        _display(f"{_current_peer_name} đang offline.")
+        _display(f"{peer_name} đang offline.")
         return
 
-    started = file_transfer.send_file(
+    file_transfer.send_file(
         peer.ip, peer.tcp_port, _my_name, peer.username, filepath
     )
-    if started:
-        _display(f"Đã bắt đầu gửi file cho {peer.username}.")
-    else:
-        _display("Chưa gửi được file. Kiểm tra đường dẫn và kết nối.")
 
 
 def cmd_status(new_status: str):
@@ -154,28 +160,30 @@ def cmd_status(new_status: str):
 
 
 def cmd_help():
-    _display(
-        "/list              Xem những người trong LAN\n"
-        "/chat <tên|số> Mở cuộc trò chuyện, ví dụ /chat Bob\n"
-        "/leave             Trở về sảnh\n"
-        "/send <đường dẫn>   Gửi file cho người đang chat\n"
-        "/status online     Đặt trạng thái online\n"
-        "/status away       Đặt trạng thái away\n"
-        "/help              Xem các lệnh\n"
-        "/quit              Thoát chương trình\n"
-        "Khi đang chat, gõ nội dung rồi nhấn Enter để gửi."
+    _show_panel(
+        "\n"
+        "/list                      Xem những người trong LAN\n"
+        "/chat <name|number>        Mở cuộc trò chuyện\n"
+        "/leave                     Trở về Home\n"
+        "/send <path>               Gửi file cho người đang chat\n"
+        "/status online             Đặt trạng thái online\n"
+        "/status away               Đặt trạng thái away\n"
+        "/help                      Xem các lệnh\n"
+        "/quit                      Thoát chương trình\n"
+        "\n Khi đang chat, gõ nội dung rồi nhấn Enter để gửi."
     )
 
 
 def _send_chat_message(text: str):
     """Gửi qua TCP rồi lưu tin gửi thành công vào lịch sử."""
-    if _current_peer_name is None:
-        _display("Bạn đang ở sảnh. Gõ /list rồi /chat <tên> để nhắn tin.")
+    peer_name = tcp_chat.current_chat()
+    if peer_name is None:
+        _display("Bạn đang ở Home. Gõ /list rồi /chat <tên> để nhắn tin.")
         return
 
-    peer = _peer_manager.get_peer(_current_peer_name)
+    peer = _peer_manager.get_peer(peer_name)
     if peer is None:
-        _display(f"{_current_peer_name} đang offline.")
+        _display(f"{peer_name} đang offline.")
         return
 
     sent = tcp_chat.send_message(
@@ -183,7 +191,7 @@ def _send_chat_message(text: str):
     )
     if sent:
         _message_store.add_message(
-            peer.username, f"{_my_name}: {text}", is_unread=False
+            peer.username, f"{_my_name} → {peer.username} > {text}", is_unread=False
         )
     else:
         _display(f"Gửi tin nhắn cho {peer.username} thất bại.")
@@ -235,6 +243,10 @@ def _process_command(cmd: str) -> bool:
 # Main
 # ---------------------------------------------------------------------------
 
+def _input_prompt():
+    peer = tcp_chat.current_chat()
+    return f"{_my_name} → {peer} > " if peer else "Home > "
+
 def main():
     global _my_name, _broadcast_addr, _peer_manager, _message_store
 
@@ -255,10 +267,11 @@ def main():
     _message_store = MessageStore()
     stop_event = threading.Event()
     workers = []
+    tcp_server = None
 
     try:
-        tcp_chat.init_tcp(_message_store, _display)
-        tcp_chat.start_tcp_server(args.port, file_transfer.receive_file, stop_event)
+        tcp_chat.init_tcp(_message_store, _display, _my_name)
+        tcp_server = tcp_chat.start_tcp_server(args.port, file_transfer.receive_file, stop_event)
 
         workers = discovery.start_discovery(
             username=_my_name,
@@ -274,20 +287,20 @@ def main():
         output_context = patch_stdout() if session is not None else nullcontext()
 
         with output_context:
-            _display(f"Đã vào LAN Chat với tên {_my_name}. Gõ /help để xem lệnh.")
+            _show_panel(f"Home · Xin chào {_my_name}\n/list để xem ai online · /help để xem lệnh")
             while True:
-                location = _current_peer_name or "sảnh"
-                prompt = f"[{_my_name} | {location}] > "
-                line = session.prompt(prompt) if session is not None else input(prompt)
+                line = session.prompt(_input_prompt) if session is not None else input(_input_prompt())
                 if not _process_command(line):
                     break
 
     except (KeyboardInterrupt, EOFError):
         pass
     except OSError as error:
-        _display(f"Lỗi mạng: {error}")
+        _display(f"Network Error: {error}")
     finally:
         stop_event.set()
+        if tcp_server is not None:
+            tcp_server.join(timeout=1)
         for worker in workers:
             worker.join(timeout=1)
 
@@ -297,7 +310,7 @@ def main():
             except OSError as error:
                 _display(f"Gửi BYE thất bại: {error}")
 
-        _display("Đã thoát LAN Chat.")
+        _show_panel(f"Đã thoát LAN Chat · Hẹn gặp lại, {_my_name}!")
 
 if __name__ == "__main__":
     main()
