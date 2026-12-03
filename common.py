@@ -144,6 +144,7 @@ class PeerManager:
     def update_peer(self, username: str, ip: str, tcp_port: int, status: str = "online"):
         # TODO: Thêm hoặc cập nhật thông tin Peer kèm thời gian last_seen hiện tại
         with self._lock:
+            is_new = username not in self._peers
             self._peers[username] = Peer(
                 username = username, 
                 ip = ip,
@@ -151,7 +152,7 @@ class PeerManager:
                 last_seen = time.time(),
                 status = status
             )
-            return username not in self._peers 
+            return is_new 
 
     def remove_peer(self, username: str):
         # TODO: Xóa peer theo username
