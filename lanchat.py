@@ -81,17 +81,21 @@ def cmd_list():
     _listed_names.clear()
 
     if not peers:
-        _display("Chưa tìm thấy ai trong mạng LAN.")
+        _show_panel("Peers · 0 người\n\nChưa tìm thấy ai trong mạng LAN.")
         return
 
+    rows = [f"Peers · {len(peers)} người", ""]
     for number, peer in enumerate(peers, start=1):
         _listed_names.append(peer.username)
         unread = _message_store.get_unread_count(peer.username)
         unread_text = "?" if unread is None else str(unread)
-        _display(
-            f"{number}. {peer.username} [{peer.status}] "
-            f"{peer.ip}:{peer.tcp_port} | Chưa đọc: {unread_text}"
-        )
+        rows.extend([
+            f"[{number:02d}]  {peer.username} · {peer.status}",
+            f"      {peer.ip}:{peer.tcp_port} · Chưa đọc: {unread_text}",
+            "",
+        ])
+    rows.append("Gõ /chat 1 để mở chat với người đầu tiên.")
+    _show_panel("\n".join(rows))
 
 
 def cmd_chat(query: str):
@@ -139,13 +143,9 @@ def cmd_send_file(filepath: str):
         _display(f"{peer_name} đang offline.")
         return
 
-    started = file_transfer.send_file(
+    file_transfer.send_file(
         peer.ip, peer.tcp_port, _my_name, peer.username, filepath
     )
-    if started:
-        _display(f"Đã bắt đầu gửi file cho {peer.username}.")
-    else:
-        _display("Chưa gửi được file. Kiểm tra đường dẫn và kết nối.")
 
 
 def cmd_status(new_status: str):
@@ -310,7 +310,7 @@ def main():
             except OSError as error:
                 _display(f"Gửi BYE thất bại: {error}")
 
-        _display("Đã thoát LAN Chat.")
+        _show_panel(f"Đã thoát LAN Chat · Hẹn gặp lại, {_my_name}!")
 
 if __name__ == "__main__":
     main()
