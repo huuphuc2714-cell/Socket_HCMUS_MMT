@@ -16,6 +16,7 @@ class _Link:
     sock: socket.socket
     peer: str | None
     write_lock: threading.Lock=field(default_factory=threading.Lock)
+    closing: bool = False
     recevier: threading.Thread | None = None
 
 _links: dict[socket.socket, _Link]={}
@@ -54,6 +55,10 @@ def set_current_chat(peer_name: str | None):
     global _current_peer
     with _conn_lock:
         _current_peer=peer_name
+
+def current_chat():
+    with _conn_lock:
+        return _current_peer
 
 def _check_name(name: str):
     if not name:
@@ -103,6 +108,8 @@ def _discard(link: _Link) -> bool:
         sockets.remove(link.sock)
         if sockets:
             return False
+        if current_chat() == link.peer:
+            set_current_chat(None)
         del _active_connections[link.peer]
         return True
 
@@ -165,12 +172,15 @@ def _handle_connection(conn: socket.socket, addr, on_file_conn: Callable):
                 link.peer=sender
                 _register_conn(sender,conn)
             _route_incoming_message(sender,text)
-    except (OSError, ValueError) as err:
+    except OSError as err:
+        if not link.closing and not (_stop_event and _stop_event.is_set()):
+            _on_display(f"[TCP] {err}")
+    except ValueError as err:
         _on_display(f"[TCP] {err}")
     finally:
         was_last_connection=_discard(link)
         _close_socket(link.sock)
-        if was_last_connection:
+        if was_last_connection and not (_stop_event and _stop_event.is_set()):
             _on_display(f"[*] Đã đóng kết nối với {link.peer}")
 
 
@@ -280,7 +290,10 @@ def open_chat(ip:str,port:int,peer_name:str)->bool:
     sock=_get_or_create_conn(ip,port,peer_name)
     if sock is None:
         return False
-    set_current_chat(peer_name)
+    with _conn_lock:
+        if sock not in _links:
+            return False
+        set_current_chat(peer_name)
     return True
 
 
@@ -353,6 +366,7 @@ def close_conn(peer_name: str):
             link=_links.get(sock)
         if link is None:
             continue     #luong nhan da dong socket nay
+        link.closing = True
         with link.write_lock:
             try:
                 if _local_name is not None:

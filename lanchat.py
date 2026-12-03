@@ -30,7 +30,6 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Trạng thái phiên chat
 # ---------------------------------------------------------------------------
-_current_peer_name: str | None = None   # None = Home
 _peer_manager: PeerManager | None = None
 _message_store: MessageStore | None = None
 _my_name: str = ""
@@ -97,7 +96,6 @@ def cmd_list():
 
 def cmd_chat(query: str):
     """Mở cuộc trò chuyện với một peer."""
-    global _current_peer_name
 
     peer = _get_peer_by_name_or_number(query)
     if peer is None:
@@ -107,7 +105,6 @@ def cmd_chat(query: str):
     if not tcp_chat.open_chat(peer.ip, peer.tcp_port, peer.username):
         _display(f"Không kết nối được tới {peer.username}.")
         return
-    _current_peer_name = peer.username
     _show_panel(f"Chat · {_my_name} → {peer.username}\nEnter để gửi · /leave để về Home")
 
     # Theo khung common.py, get_messages() cũng đánh dấu đã đọc.
@@ -120,27 +117,26 @@ def cmd_chat(query: str):
 
 def cmd_leave():
     """Trở về Home, vẫn tiếp tục nhận thông báo."""
-    global _current_peer_name
 
-    if _current_peer_name is None:
+    peer_name = tcp_chat.current_chat()
+    if peer_name is None:
         _display("Bạn đang ở Home.")
         return
 
-    tcp_chat.close_conn(_current_peer_name)
-    _current_peer_name = None
-    tcp_chat.set_current_chat(None)
+    tcp_chat.close_conn(peer_name)
     _show_panel("Home\n/list để xem ai online · /help để xem lệnh")
 
 
 def cmd_send_file(filepath: str):
     """Gửi file cho người đang chat."""
-    if _current_peer_name is None:
+    peer_name = tcp_chat.current_chat()
+    if peer_name is None:
         _display("Hãy mở cuộc trò chuyện bằng /chat trước.")
         return
 
-    peer = _peer_manager.get_peer(_current_peer_name)
+    peer = _peer_manager.get_peer(peer_name)
     if peer is None:
-        _display(f"{_current_peer_name} đang offline.")
+        _display(f"{peer_name} đang offline.")
         return
 
     started = file_transfer.send_file(
@@ -180,13 +176,14 @@ def cmd_help():
 
 def _send_chat_message(text: str):
     """Gửi qua TCP rồi lưu tin gửi thành công vào lịch sử."""
-    if _current_peer_name is None:
+    peer_name = tcp_chat.current_chat()
+    if peer_name is None:
         _display("Bạn đang ở Home. Gõ /list rồi /chat <tên> để nhắn tin.")
         return
 
-    peer = _peer_manager.get_peer(_current_peer_name)
+    peer = _peer_manager.get_peer(peer_name)
     if peer is None:
-        _display(f"{_current_peer_name} đang offline.")
+        _display(f"{peer_name} đang offline.")
         return
 
     sent = tcp_chat.send_message(
@@ -246,6 +243,10 @@ def _process_command(cmd: str) -> bool:
 # Main
 # ---------------------------------------------------------------------------
 
+def _input_prompt():
+    peer = tcp_chat.current_chat()
+    return f"{_my_name} → {peer} > " if peer else "Home > "
+
 def main():
     global _my_name, _broadcast_addr, _peer_manager, _message_store
 
@@ -266,10 +267,11 @@ def main():
     _message_store = MessageStore()
     stop_event = threading.Event()
     workers = []
+    tcp_server = None
 
     try:
         tcp_chat.init_tcp(_message_store, _display, _my_name)
-        tcp_chat.start_tcp_server(args.port, file_transfer.receive_file, stop_event)
+        tcp_server = tcp_chat.start_tcp_server(args.port, file_transfer.receive_file, stop_event)
 
         workers = discovery.start_discovery(
             username=_my_name,
@@ -287,8 +289,7 @@ def main():
         with output_context:
             _show_panel(f"Home · Xin chào {_my_name}\n/list để xem ai online · /help để xem lệnh")
             while True:
-                prompt = f"{_my_name} → {_current_peer_name} > " if _current_peer_name else "Home > "
-                line = session.prompt(prompt) if session is not None else input(prompt)
+                line = session.prompt(_input_prompt) if session is not None else input(_input_prompt())
                 if not _process_command(line):
                     break
 
@@ -298,6 +299,8 @@ def main():
         _display(f"Network Error: {error}")
     finally:
         stop_event.set()
+        if tcp_server is not None:
+            tcp_server.join(timeout=1)
         for worker in workers:
             worker.join(timeout=1)
 
