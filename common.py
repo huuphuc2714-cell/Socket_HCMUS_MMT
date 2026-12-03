@@ -151,12 +151,16 @@ class PeerManager:
                 last_seen = time.time(),
                 status = status
             )
+            return username not in self._peers 
 
     def remove_peer(self, username: str):
         # TODO: Xóa peer theo username
         with self._lock:
             if username in self._peers:
                 del self._peers[username]
+                return True
+            
+            return False 
                 
 
     def remove_expired_peers(self) -> list[str]:
