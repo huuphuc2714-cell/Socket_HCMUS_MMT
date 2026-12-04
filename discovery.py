@@ -1,4 +1,7 @@
+import ipaddress
+import re
 import socket
+import subprocess
 import threading
 import time
 
@@ -20,10 +23,57 @@ def _make_udp_socket() -> socket.socket:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     return sock
 
-def _announcer(username: str, tcp_port: int, status_ref: list, broadcast_addr: str, stop_event: threading.Event):
+def _get_lan_ip() -> str | None:
+    """Hỏi hệ điều hành địa chỉ nguồn của tuyến IPv4 đang dùng."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("8.8.8.8", 80))
+            return probe.getsockname()[0]
+    except OSError:
+        return None
+
+
+def get_default_broadcast() -> str:
+    lan_ip = _get_lan_ip()
+    if lan_ip:
+        try:
+            output = subprocess.check_output(
+                ["ipconfig"], text=True, errors="replace", timeout=5
+            )
+            lines = output.splitlines()
+            for address_line, mask_line in zip(lines, lines[1:]):
+                # ipconfig đặt subnet mask ngay sau IPv4 của cùng adapter.
+                address = address_line.partition(":")[2].strip().split("(")[0].strip()
+                if address != lan_ip:
+                    continue
+                mask = mask_line.partition(":")[2].strip()
+                if re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", mask):
+                    network = ipaddress.IPv4Interface(f"{lan_ip}/{mask}").network
+                    if network.prefixlen < 31:
+                        return str(network.broadcast_address)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return "255.255.255.255"
+
+
+def _bind_sender(sock: socket.socket, destination: str):
+    if destination.startswith("127."):
+        return
+    lan_ip = _get_lan_ip()
+    if lan_ip:
+        try:
+            sock.bind((lan_ip, 0))
+        except OSError as error:
+            safe_print(f"[UDP] Không bind được IP {lan_ip}, dùng tuyến mặc định: {error}")
+
+
+def _announcer(username: str, tcp_port: int, status_ref: list, stop_event: threading.Event, broadcast_addr: str | None = None):
     """Định kỳ broadcast HELLO|<name>|
     <tcp_port>|<status>."""
+    if broadcast_addr is None:
+        broadcast_addr = get_default_broadcast()
     with _make_udp_socket() as sock:
+        _bind_sender(sock, broadcast_addr)
         while not stop_event.is_set():
             msg = f"{UDP_HELLO}|{username}|{tcp_port}|{status_ref[0]}"
             try:
@@ -80,7 +130,7 @@ def start_discovery(
     peer_manager: PeerManager,
     stop_event: threading.Event,
     status_ref: list = None,
-    broadcast_addr: str = "255.255.255.255",
+    broadcast_addr: str | None = None,
     on_peer_event=None,
 ):
     """
@@ -123,7 +173,7 @@ def start_discovery(
         ),
         threading.Thread(
             target=_announcer,
-            args=(username, tcp_port, status_ref, broadcast_addr, stop_event),
+            args=(username, tcp_port, status_ref, stop_event, broadcast_addr),
             daemon=True,
         ),
     ]
@@ -133,8 +183,11 @@ def start_discovery(
 
     return workers
 
-def send_bye(username: str, broadcast_addr: str = "255.255.255.255"):
+def send_bye(username: str, broadcast_addr: str | None = None):
     """Gửi gói tin UDP BYE báo thoát chương trình."""
+    if broadcast_addr is None:
+        broadcast_addr = get_default_broadcast()
     with _make_udp_socket() as sock:
+        _bind_sender(sock, broadcast_addr)
         message = f"{UDP_BYE}|{username}"
         sock.sendto(message.encode("utf-8"), (broadcast_addr, UDP_PORT))
