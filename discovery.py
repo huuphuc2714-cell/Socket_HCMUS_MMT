@@ -1,12 +1,10 @@
 import socket
 import threading
+import time
 
 from common import (
     UDP_PORT, BROADCAST_INTERVAL, UDP_HELLO, UDP_BYE, PeerManager, safe_print
 )
-
-# Callback toàn cục để thông báo peer online/offline ra giao diện
-_on_peer_event = None  # Callable[[str, str], None] nhận (event, peer_name)
 
 def _make_udp_socket() -> socket.socket:
     """Tạo UDP socket có SO_REUSEADDR (và SO_REUSEPORT nếu hệ điều hành hỗ trợ)."""
@@ -37,7 +35,12 @@ def _announcer(username: str, tcp_port: int, status_ref: list, broadcast_addr: s
 def _listener(sock: socket.socket, my_username: str, peer_manager: PeerManager, stop_event: threading.Event, notify):
     """Lắng nghe gói UDP; cập nhật peer_manager; thông báo khi có peer mới/mất."""
     with sock:
+        next_cleanup = time.monotonic()
         while not stop_event.is_set():
+            if time.monotonic() >= next_cleanup:
+                for name in peer_manager.remove_expired_peers():
+                    notify("offline", name)
+                next_cleanup = time.monotonic() + 0.5
             try:
                 data, addr = sock.recvfrom(65535)
                 parts = data.decode("utf-8").split("|")
@@ -66,14 +69,10 @@ def _listener(sock: socket.socket, my_username: str, peer_manager: PeerManager, 
             if not 1 <= port <= 65535 or status not in ("online", "away"):
                 continue
 
-            if peer_manager.update_peer(name, addr[0], port, status):
+            is_new = peer_manager.get_peer(name) is None
+            peer_manager.update_peer(name, addr[0], port, status)
+            if is_new:
                 notify("online", name)
-
-def _cleaner(peer_manager: PeerManager, stop_event: threading.Event, notify):
-    """Dự phòng: định kỳ gọi remove_expired_peers (listener cũng làm điều này)."""
-    while not stop_event.wait(0.5):
-        for name in peer_manager.remove_expired_peers():
-            notify("offline", name)
 
 def start_discovery(
     username: str,
@@ -125,11 +124,6 @@ def start_discovery(
         threading.Thread(
             target=_announcer,
             args=(username, tcp_port, status_ref, broadcast_addr, stop_event),
-            daemon=True,
-        ),
-        threading.Thread(
-            target=_cleaner,
-            args=(peer_manager, stop_event, notify),
             daemon=True,
         ),
     ]
