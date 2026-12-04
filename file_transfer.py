@@ -29,10 +29,9 @@ def _send_file_worker(sock, filepath: str, filesize: int, peer_name: str):
                     break 
 
                 sock.sendall(chunk)
-        safe_print(f"Da gui file cho {peer_name} thanh cong")
+        safe_print(f"[File · Đã gửi] {os.path.basename(filepath)} → {peer_name} · {filesize:,} byte")
     except Exception as e:
-        safe_print(f"Gui file that bai")
-        safe_print(f"Loi {e}")
+        safe_print(f"[File · Lỗi gửi] {os.path.basename(filepath)} → {peer_name} · {e}")
     finally:
         sock.close()
 
@@ -44,7 +43,7 @@ def send_file(ip: str, port: int, sender: str, peer_name: str, filepath: str) ->
     """
     # TODO: Kiểm tra filepath, gửi header FILE qua tcp_chat.send_file_header rồi chạy _send_file_worker trong thread nền
     if not os.path.isfile(filepath) :
-        safe_print(f"{filepath} khong ton tai !") 
+        safe_print(f"[File · Lỗi gửi] Không tìm thấy tệp: {filepath}")
         return False 
 
     name_file = os.path.basename(filepath) 
@@ -53,10 +52,11 @@ def send_file(ip: str, port: int, sender: str, peer_name: str, filepath: str) ->
     from tcp_chat import send_file_header 
     sock = send_file_header(ip, port, sender, peer_name, name_file, size_file)
     if sock is None:
-        safe_print(f"Ket noi that bai !")
+        safe_print(f"[File · Lỗi gửi] Không mở được kết nối gửi tệp tới {peer_name}.")
         return False
 
     thr = threading.Thread(target = _send_file_worker, args = (sock, filepath, size_file, peer_name), daemon = True)
+    safe_print(f"[File · Đang gửi] {name_file} → {peer_name}")
     thr.start()
     return True
 
@@ -96,7 +96,7 @@ def receive_file(conn, header: dict, save_dir: str = DOWNLOAD_DIR):
         
         if byte_rec == filesize :
             done = True
-            safe_print(f"Da nhan duoc file tu {sender} va luu vao {des_path}")
+            safe_print(f"[File · Đã nhận] {filename} từ {sender}\n      Đã lưu: {des_path}")
         else:
             safe_print(f"Chi nhan duoc {byte_rec} bytes trong {filesize} bytes")
     except Exception as e:
