@@ -188,15 +188,17 @@ def _route_incoming_message(sender_name: str, text: str):
     """Phân luồng tin nhắn đến: hiển thị ngay hoặc lưu vào unread."""
     # TODO: Nếu đang chat với sender_name thì hiển thị ngay, ngược lại lưu vào _message_store (unread) và thông báo
     with _conn_lock:
-        unread = sender_name != _current_peer
-        line = f"{sender_name} → {_local_name or 'me'} > {text}"
+        is_unread=_current_peer!=sender_name
+        message=f"[{sender_name}] {text}"
+        
         if _message_store is not None:
-            _message_store.add_message(sender_name, line, is_unread=unread)
-            if unread:
-                count = _message_store.get_unread_count(sender_name)
-                line = f"[Tin mới] {sender_name} · {count} chưa đọc · /chat {sender_name}"
-        _on_display(line)
+            _message_store.add_message(sender_name,message,is_unread=is_unread)   #is_unread giá trị là bool(T/F)
 
+        if is_unread:
+            display_text=f"[Tin đến] {message}"
+        else:
+            display_text=message
+    _on_display(display_text)
 
 def _start_receiver(sock: socket.socket,addr,peer:str|None,on_file_conn):
     link=_Link(sock,peer)
