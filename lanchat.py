@@ -34,7 +34,7 @@ _peer_manager: PeerManager | None = None
 _message_store: MessageStore | None = None
 _my_name: str = ""
 _status_ref: list = ["online"]          # dùng chung với discovery
-_broadcast_addr: str = "255.255.255.255"
+_broadcast_addr: str | None = None
 
 # Ghi nhớ thứ tự vừa hiện trên /list để /chat 1 chọn đúng người.
 _listed_names: list[str] = []
@@ -253,7 +253,7 @@ def main():
     parser = argparse.ArgumentParser(description="Chat trong mạng LAN")
     parser.add_argument("--name", required=True, help="Tên hiển thị")
     parser.add_argument("--port", type=int, default=5001, help="Cổng TCP")
-    parser.add_argument("--bcast", default="255.255.255.255")
+    parser.add_argument("--bcast", default=None, help="Địa chỉ đích UDP (mặc định tự tính từ Wi-Fi)")
     args = parser.parse_args()
 
     _my_name = args.name.strip()
@@ -262,7 +262,8 @@ def main():
     if not 1 <= args.port <= 65535:
         parser.error("--port phải nằm trong khoảng 1 đến 65535.")
 
-    _broadcast_addr = args.bcast
+    _broadcast_addr = args.bcast or discovery.get_default_broadcast()
+    _display(f"[UDP] Discovery → {_broadcast_addr}")
     _peer_manager = PeerManager()
     _message_store = MessageStore()
     stop_event = threading.Event()
