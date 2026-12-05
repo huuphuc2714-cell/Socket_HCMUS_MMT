@@ -34,7 +34,6 @@ _peer_manager: PeerManager | None = None
 _message_store: MessageStore | None = None
 _my_name: str = ""
 _status_ref: list = ["online"]          # dùng chung với discovery
-_broadcast_addr: str | None = None
 
 # Ghi nhớ thứ tự vừa hiện trên /list để /chat 1 chọn đúng người.
 _listed_names: list[str] = []
@@ -102,20 +101,21 @@ def cmd_chat(query: str):
     """Mở cuộc trò chuyện với một peer."""
 
     peer = _get_peer_by_name_or_number(query)
-    if peer is None:
+    name = peer.username if peer else query.strip()
+    if peer is None and tcp_chat.get_active_conn(name) is None:
         _display("Chưa tìm thấy người này. Gõ /list để xem lại.")
         return
 
-    if not tcp_chat.open_chat(peer.ip, peer.tcp_port, peer.username):
-        _display(f"Không kết nối được tới {peer.username}.")
+    if not tcp_chat.open_chat(peer.ip if peer else None, peer.tcp_port if peer else None, name):
+        _display(f"Không kết nối được tới {name}.")
         return
-    _show_panel(f"Chat · {_my_name} → {peer.username}\nEnter để gửi · /leave để về Home")
+    _show_panel(f"Chat · {_my_name} → {name}\nEnter để gửi · /leave để về Home")
 
     # Theo khung common.py, get_messages() cũng đánh dấu đã đọc.
-    unread = _message_store.get_unread_count(peer.username)
+    unread = _message_store.get_unread_count(name)
     if unread:
         _display(f"{unread} tin chưa đọc:")
-        for line in _message_store.get_messages(peer.username)[-unread:]:
+        for line in _message_store.get_messages(name)[-unread:]:
             _display(line)
 
 
@@ -182,19 +182,15 @@ def _send_chat_message(text: str):
         return
 
     peer = _peer_manager.get_peer(peer_name)
-    if peer is None:
-        _display(f"{peer_name} đang offline.")
-        return
-
     sent = tcp_chat.send_message(
-        peer.ip, peer.tcp_port, _my_name, peer.username, text
+        peer.ip if peer else None, peer.tcp_port if peer else None, _my_name, peer_name, text
     )
     if sent:
         _message_store.add_message(
-            peer.username, f"{_my_name} → {peer.username} > {text}", is_unread=False
+            peer_name, f"{_my_name} → {peer_name} > {text}", is_unread=False
         )
     else:
-        _display(f"Gửi tin nhắn cho {peer.username} thất bại.")
+        _display(f"Gửi tin nhắn cho {peer_name} thất bại.")
 
 
 def _process_command(cmd: str) -> bool:
@@ -248,7 +244,7 @@ def _input_prompt():
     return f"{_my_name} → {peer} > " if peer else "Home > "
 
 def main():
-    global _my_name, _broadcast_addr, _peer_manager, _message_store
+    global _my_name, _peer_manager, _message_store
 
     parser = argparse.ArgumentParser(description="Chat trong mạng LAN")
     parser.add_argument("--name", required=True, help="Tên hiển thị")
@@ -262,8 +258,6 @@ def main():
     if not 1 <= args.port <= 65535:
         parser.error("--port phải nằm trong khoảng 1 đến 65535.")
 
-    _broadcast_addr = args.bcast or discovery.get_default_broadcast()
-    _display(f"[UDP] Discovery → {_broadcast_addr}")
     _peer_manager = PeerManager()
     _message_store = MessageStore()
     stop_event = threading.Event()
@@ -280,7 +274,7 @@ def main():
             peer_manager=_peer_manager,
             stop_event=stop_event,
             status_ref=_status_ref,
-            broadcast_addr=_broadcast_addr,
+            broadcast_addr=args.bcast,
             on_peer_event=_on_peer_event,
         )
 
@@ -307,7 +301,7 @@ def main():
 
         if workers:
             try:
-                discovery.send_bye(_my_name, _broadcast_addr)
+                discovery.send_bye(_my_name, args.bcast, peers=_peer_manager.list_peers())
             except OSError as error:
                 _display(f"Gửi BYE thất bại: {error}")
 
