@@ -4,24 +4,34 @@ import threading
 
 from common import DOWNLOAD_DIR, CHUNK_SIZE, safe_print
 
-# Chưa xử lý kiểm tra trùng tên file
 def _resolve_dest_path(save_dir: str, filename: str) -> str:
     """Tự động đổi tên nếu trùng file trong thư mục đích."""
     # TODO: Kiểm tra file tồn tại trong save_dir; nếu trùng thì thêm hậu tố (1), (2), ...
+    os.makedirs(save_dir, exist_ok=True)
+
     file_name = os.path.basename(filename)
-    return os.path.join(save_dir, file_name)
+    stem, ext = os.path.splitext(file_name)
+
+    dest = os.path.join(save_dir, file_name) 
+    i = 1
+    while os.path.exists(dest) :
+        dest = os.path.join(save_dir, f"{stem} ({i}){ext}")
+        i += 1
+
+    return dest
 
 
 # ---------------------------------------------------------------------------
 # Gửi file (chạy trên luồng nền)
 # ---------------------------------------------------------------------------
 
-# Chưa xử lý hiển thị tiến độ 
 def _send_file_worker(sock, filepath: str, filesize: int, peer_name: str):
     """Gửi nội dung file qua socket đã mở (socket đã gửi header trước đó)."""
     # TODO: Đọc file theo từng CHUNK_SIZE, gửi qua sock, hiển thị tiến độ % và đóng socket khi xong
     try:
         with open(filepath, 'rb') as file : 
+            bytes_sent = 0 
+            next_milestone = 10 
             while True:
                 chunk = file.read(CHUNK_SIZE)
 
@@ -29,6 +39,14 @@ def _send_file_worker(sock, filepath: str, filesize: int, peer_name: str):
                     break 
 
                 sock.sendall(chunk)
+                bytes_sent += len(chunk)
+
+                if filesize > 0 :
+                    percent = int(bytes_sent * 100 / filesize)
+                    if percent >= next_milestone and percent < 100 :
+                        safe_print(f"[File · Tiến độ] {os.path.basename(filepath)} → {peer_name}: {percent}%")
+                        while next_milestone <= percent:
+                            next_milestone += 10 
         safe_print(f"[File · Đã gửi] {os.path.basename(filepath)} → {peer_name} · {filesize:,} byte")
     except Exception as e:
         safe_print(f"[File · Lỗi gửi] {os.path.basename(filepath)} → {peer_name} · {e}")
