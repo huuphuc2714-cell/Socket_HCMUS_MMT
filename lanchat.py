@@ -10,16 +10,17 @@ Ví dụ test trên 1 máy:
     python lanchat.py --name Bob   --port 5002 --bcast 127.255.255.255
 """
 
-import argparse
-import shutil
-import threading
+import argparse  #lib: đọc tham số dòng lệnh vào file
+import shutil  #lib: hỏi size terminal
+import threading  #lib: làm việc với luồng
 from contextlib import nullcontext
 
-from common import PeerManager, MessageStore, safe_print
-import discovery
-import tcp_chat
-import file_transfer
+from common import PeerManager, MessageStore, safe_print #module: Rule for all
+import discovery  #module: UDP
+import tcp_chat  #module: Chat
+import file_transfer  #module: File
 
+# Import prompt_toolkit xem đc ko
 try:
     from prompt_toolkit import PromptSession
     from prompt_toolkit.patch_stdout import patch_stdout
@@ -30,8 +31,8 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Trạng thái phiên chat
 # ---------------------------------------------------------------------------
-_peer_manager: PeerManager | None = None
-_message_store: MessageStore | None = None
+_peer_manager: PeerManager|None = None
+_message_store: MessageStore|None = None
 _my_name: str = ""
 _status_ref: list = ["online"]          # dùng chung với discovery
 
@@ -61,11 +62,12 @@ def _on_peer_event(event: str, peer_name: str):
 
 
 def _display(msg: str):
-    """Hàm hiển thị tin nhắn (thay thế bằng prompt_toolkit nếu có)."""
+    """Hiển thị thông báo qua safe_print."""
     safe_print(msg)
 
 
 def _show_panel(text: str):
+    """Hàm in ra có thẩm mỹ: ==== \"\\n\" Text \"\\n\" ===="""
     rule = "=" * min(52, shutil.get_terminal_size().columns)
     _display(f"\n{rule}\n{text}\n{rule}\n")
 
@@ -76,24 +78,27 @@ def _show_panel(text: str):
 
 def cmd_list():
     """Hiện các peer mà discovery đang nhìn thấy."""
-    peers = sorted(_peer_manager.list_peers(), key=lambda p: p.username.casefold())
-    _listed_names.clear()
+    peers = sorted(_peer_manager.list_peers(), key=lambda p: p.username.casefold())  # sort list ko care tới Upper - Lower
+    _listed_names.clear()  # xóa thứ tự đánh số
 
     if not peers:
         _show_panel("Peers · 0 người\n\nChưa tìm thấy ai trong mạng LAN.")
         return
 
     rows = [f"Peers · {len(peers)} người", ""]
+    # nhớ số cho /chat 1 or 2 or ...
     for number, peer in enumerate(peers, start=1):
         _listed_names.append(peer.username)
         unread = _message_store.get_unread_count(peer.username)
         unread_text = "?" if unread is None else str(unread)
+        # tinh chỉnh để giao diện đẹp hơn
         rows.extend([
             f"[{number:02d}]  {peer.username} · {peer.status}",
             f"      {peer.ip}:{peer.tcp_port} · Chưa đọc: {unread_text}",
             "",
         ])
     rows.append("Gõ /chat 1 để mở chat với người đầu tiên.")
+    # Ghép các dòng thành một khung danh sách.
     _show_panel("\n".join(rows))
 
 
@@ -176,12 +181,14 @@ def cmd_help():
 
 def _send_chat_message(text: str):
     """Gửi qua TCP rồi lưu tin gửi thành công vào lịch sử."""
-    peer_name = tcp_chat.current_chat()
+    peer_name = tcp_chat.current_chat()  # lấy tên peer
     if peer_name is None:
         _display("Bạn đang ở Home. Gõ /list rồi /chat <tên> để nhắn tin.")
         return
 
-    peer = _peer_manager.get_peer(peer_name)
+    peer = _peer_manager.get_peer(peer_name)  # lấy thông tin từ list user --> IP, TCP port
+
+    # Chỉ lưu tin vào lịch sử nếu gửi thành công.
     sent = tcp_chat.send_message(
         peer.ip if peer else None, peer.tcp_port if peer else None, _my_name, peer_name, text
     )
@@ -196,10 +203,10 @@ def _send_chat_message(text: str):
 def _process_command(cmd: str) -> bool:
     """Trả về True để tiếp tục nhập, False để thoát."""
     line = cmd.strip()
-    if not line:
+    if not line:  # "" --> Nhấn Enter --> Loop tiếp
         return True
 
-    if not line.startswith("/"):
+    if not line.startswith("/"):  # Dòng chữ thường được gửi vào cuộc chat hiện tại.
         _send_chat_message(line)
         return True
 
@@ -208,6 +215,7 @@ def _process_command(cmd: str) -> bool:
     command = parts[0].lower()
     argument = parts[1] if len(parts) == 2 else ""
 
+    # Xử lý lệnh
     if command == "/quit":
         return False
     elif command == "/list":
@@ -240,65 +248,80 @@ def _process_command(cmd: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def _input_prompt():
-    peer = tcp_chat.current_chat()
+    """Hàm này để tạo cái \"xxx >\" Cho mỗi line để biết đang làm gì"""
+    peer = tcp_chat.current_chat()  # coi đang chat vs ai --> show: Me -> [Peer]
     return f"{_my_name} → {peer} > " if peer else "Home > "
 
 def main():
     global _my_name, _peer_manager, _message_store
+    # Cập nhật tên của mình, danh bạ và kho tin dùng chung.
 
-    parser = argparse.ArgumentParser(description="Chat trong mạng LAN")
-    parser.add_argument("--name", required=True, help="Tên hiển thị")
-    parser.add_argument("--port", type=int, default=5001, help="Cổng TCP")
-    parser.add_argument("--bcast", default=None, help="Địa chỉ đích UDP (mặc định tự tính từ Wi-Fi)")
-    args = parser.parse_args()
+    parser = argparse.ArgumentParser(description="Chat trong mạng LAN")  # tạo bộ đọc lệnh
+    parser.add_argument("--name", required=True, help="Tên hiển thị")  # thêm args.name
+    parser.add_argument("--port", type=int, default=5001, help="Cổng TCP")  # thêm args.port
+    parser.add_argument("--bcast", default=None, help="Địa chỉ đích UDP (mặc định tự tính từ Wi-Fi)")  # thêm args.bcast
+    args = parser.parse_args()  # dán nội dung lệnh --> args thông qua format [parser]
 
-    _my_name = args.name.strip()
+    _my_name = args.name.strip()  # clean name --> _my_name toàn cục
+
+    # check name valid ? [!number & !"|" & !""]
     if not _my_name or "|" in _my_name or _my_name.isdecimal():
-        parser.error("--name cần có nội dung, không chứa | và không chỉ gồm số.")
+        parser.error("--name cần có nội dung, không chứa \"|\" và không chỉ gồm số.")
+
+    # check port valid ? [1;65535]
     if not 1 <= args.port <= 65535:
         parser.error("--port phải nằm trong khoảng 1 đến 65535.")
 
-    _peer_manager = PeerManager()
-    _message_store = MessageStore()
-    stop_event = threading.Event()
-    workers = []
-    tcp_server = None
+    # prepare data dùng chung
+    _peer_manager = PeerManager()  # [list user: IP, TCP port, status]
+    _message_store = MessageStore()  # Lưu lịch sử hội thoại và số tin chưa đọc.
+    stop_event = threading.Event()  # [tạo công tắc cho /quit] --> dừng all
+    workers = []  # list giữ các luồng UDP
+    tcp_server = None  # luồng lắng nghe TCP (chưa tạo)
 
     try:
-        tcp_chat.init_tcp(_message_store, _display, _my_name)
-        tcp_server = tcp_chat.start_tcp_server(args.port, file_transfer.receive_file, stop_event)
+        # turn on TCP
+        tcp_chat.init_tcp(_message_store, _display, _my_name)  # Cung cấp kho tin, hàm hiển thị và tên người gửi cho module TCP.
+        tcp_server = tcp_chat.start_tcp_server(args.port, file_transfer.receive_file, stop_event)  # Luồng TCP dùng receive_file để xử lý file đến.
 
+        # turn on UDP
         workers = discovery.start_discovery(
+            # name + TCP port --> máy khác biết
             username=_my_name,
             tcp_port=args.port,
-            peer_manager=_peer_manager,
-            stop_event=stop_event,
-            status_ref=_status_ref,
-            broadcast_addr=args.bcast,
-            on_peer_event=_on_peer_event,
+
+            peer_manager=_peer_manager,  # list update
+            stop_event=stop_event,  # công tắc
+            status_ref=_status_ref,  # đọc status
+            broadcast_addr=args.bcast,  # dùng bcast (nếu có)
+            on_peer_event=_on_peer_event,  # online/offline
+            # ko có route
         )
 
-        session = PromptSession() if HAS_PROMPT_TOOLKIT else None
-        output_context = patch_stdout() if session is not None else nullcontext()
+        # Custom In-out
+        session = PromptSession() if HAS_PROMPT_TOOLKIT else None  # chọn cách đọc keyboard
+        output_context = patch_stdout() if session is not None else nullcontext()  # chọn cách hiển thị announce
 
         with output_context:
             _show_panel(f"Home · Xin chào {_my_name}\n/list để xem ai online · /help để xem lệnh")
-            while True:
+            while True:  # loop cho command (Ex: /help, /quit, ...)
                 line = session.prompt(_input_prompt) if session is not None else input(_input_prompt())
                 if not _process_command(line):
                     break
-
+    # Kết thúc vòng nhập khi nhận Ctrl+C hoặc EOF.
     except (KeyboardInterrupt, EOFError):
         pass
+    # xử lý lỗi mạng
     except OSError as error:
         _display(f"Network Error: {error}")
     finally:
+        # báo dừng (set) rồi chờ các luồng (join)
         stop_event.set()
         if tcp_server is not None:
             tcp_server.join(timeout=1)
         for worker in workers:
             worker.join(timeout=1)
-
+        # Gửi BYE để các peer có thể cập nhật danh sách ngay.
         if workers:
             try:
                 discovery.send_bye(_my_name, args.bcast, peers=_peer_manager.list_peers())
@@ -307,5 +330,5 @@ def main():
 
         _show_panel(f"Đã thoát LAN Chat · Hẹn gặp lại, {_my_name}!")
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # chạy trực tiếp lanchat --> chạy main()
     main()
