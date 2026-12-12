@@ -12,27 +12,27 @@ from common import (
 )
 
 @dataclass(eq=False)
-class _Link:
+class _Link:                 # lớp chứa thông tin của một đầu kết nối tcp
     sock: socket.socket
-    peer: str | None
-    write_lock: threading.Lock=field(default_factory=threading.Lock)
-    closing: bool = False
-    receiver: threading.Thread | None = None
-    chat_started: bool=False
+    peer: str | None       # tên người ở đầu kia
+    write_lock: threading.Lock=field(default_factory=threading.Lock)  # ngăn nhiều luồng ghi dữ liệu đồng thời lên cùng socket
+    closing: bool = False    # kết nối đang đóng hay không
+    receiver: threading.Thread | None = None   #luồng phụ trách nhận dữ liệu
+    chat_started: bool=False    # bắt đầu xử lý gửi hoặc nhận msg hay chưa
 
-_links: dict[socket.socket, _Link]={}
-# Kết nối TCP lâu dài: username -> socket
-_active_connections: dict[str, list[socket.socket]] = {}
-_conn_lock = threading.RLock()     # Khóa bảo vệ danh sách và trạng thái dùng chung
-_local_name: str | None = None   
-_current_peer: str | None = None  # None=ở sảnh chính
-_message_store: MessageStore | None = None
-_on_display: Callable[[str], None] = safe_print
-_stop_event: threading.Event | None = None
+_links: dict[socket.socket, _Link]={}   # dictionary ánh xạ từ socket sang đối tượng _Link
+_active_connections: dict[str, list[socket.socket]] = {}   # dictionary ánh xạ từ tên người dùng sang danh sách socket chat
+_conn_lock = threading.RLock()     # khóa bảo vệ danh sách và trạng thái dùng chung
+_local_name: str | None = None     # tên của chính mình
+_current_peer: str | None = None  # người mà mình đang mở giao diện chat(None=ở sảnh)
+_message_store: MessageStore | None = None    # lịch sử và tin nhắn chưa đọc
+_on_display: Callable[[str], None] = safe_print   # hiển thị nội dung lên giao diện
+_stop_event: threading.Event | None = None   # biến sự kiện dùng để yêu cầu dừng hoạt động tcp
+
 
 def init_tcp(message_store: MessageStore | None, on_display: Callable[[str], None] = None, local_name: str | None = None):
-    """Khởi tạo tham chiếu toàn cục cho tcp_chat module."""
-    global _message_store,_on_display,_local_name       #các phép gán bên dưới cập nhật biến của module(tcp_chat.py)
+    """Khởi tạo tên người dùng, kho tin nhắn và hàm hiển thị."""
+    global _message_store,_on_display,_local_name       
     _message_store=message_store
     _local_name=local_name
     set_current_chat(None)
@@ -41,25 +41,26 @@ def init_tcp(message_store: MessageStore | None, on_display: Callable[[str], Non
     else:
         _on_display=safe_print
 
+
 def set_current_chat(peer_name: str | None):
-    """Đặt peer đang trong phiên chat (None = ở sảnh chính)."""
+    """Chọn người đang chat và hiển thị các tin chưa đọc của người đó."""
     global _current_peer
     with _conn_lock:
         _current_peer=peer_name
-
         if peer_name is not None and _message_store is not None:
             count=_message_store.get_unread_count(peer_name)
-
             if count:
                 unread=_message_store.get_messages(peer_name)[-count:]
                 title=f"{len(unread)} tin chưa đọc từ {peer_name}:"
                 _on_display("\n".join([title,*unread]))
 
 def current_chat():
+    """Trả về tên người đang chat hoặc None nếu ở Home."""
     with _conn_lock:
         return _current_peer
 
 def _check_name(name: str):
+    """Kiểm tra tên có rỗng hoặc chứa ký tự không hợp lệ hay không."""
     if not name:
         raise ValueError("Tên peer phải khác rỗng và không chứa | hoặc xuống dòng")
     for character in ("|","\r","\n"):
@@ -67,6 +68,7 @@ def _check_name(name: str):
              raise ValueError("Tên peer phải khác rỗng và không chứa | hoặc xuống dòng")
 
 def get_active_conn(peer_name: str) -> socket.socket | None:
+    """Tìm socket đầu tiên đã đăng ký của một người."""
     with _conn_lock:
         sockets=_active_connections.get(peer_name)
         if sockets:
@@ -74,6 +76,7 @@ def get_active_conn(peer_name: str) -> socket.socket | None:
         return None
 
 def _register_conn(peer_name: str, sock: socket.socket):
+    """Đăng ký socket vào _active_connections"""
     with _conn_lock:
         if peer_name not in _active_connections:
             _active_connections[peer_name]=[]
@@ -82,6 +85,7 @@ def _register_conn(peer_name: str, sock: socket.socket):
             sockets.append(sock)
 
 def _detach_chat(peer_name: str) -> list[_Link]:
+    """Tách toàn bộ socket của một người khỏi danh sách đang hoạt động và đánh dấu đang đóng."""
     with _conn_lock:
         sockets=_active_connections.pop(peer_name,[])
         links=[_links[sock] for sock in sockets]
@@ -91,16 +95,17 @@ def _detach_chat(peer_name: str) -> list[_Link]:
             set_current_chat(None)
         return links
 
-# xóa socket
 def _close_socket(sock: socket.socket): 
+    """Dừng gửi, nhận và đóng socket."""
     try:
         sock.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass
     sock.close()
 
-# xóa thông tin trong bảng
+
 def _discard(link: _Link) -> bool:
+    """Xóa thông tin của một socket khỏi các bảng quản lý."""
     # bỏ đúng socket này,trả về true nếu là kết nối cuối cùng
     with _conn_lock:
         _links.pop(link.sock,None)
@@ -116,6 +121,7 @@ def _discard(link: _Link) -> bool:
         return True
 
 def _finish_link(link: _Link):
+    """Dọn dẹp thông tin, thông báo khi cần và đóng socket."""
     with _conn_lock:
         link.closing=True
         was_current=link.peer is not None and _current_peer==link.peer
@@ -128,6 +134,7 @@ def _finish_link(link: _Link):
     _close_socket(link.sock)
 
 def _receive_bye(link: _Link,sender: str):
+    """Xử lý thông báo BYE và dọn những kết nối phụ chưa bắt đầu chat."""
     with _conn_lock:
         if link.closing:
             return
@@ -141,8 +148,8 @@ def _receive_bye(link: _Link,sender: str):
 # TCP Server — lắng nghe kết nối đến
 # ---------------------------------------------------------------------------
 
-# tách metadata của FILE
 def _file_metadata(body: str) -> dict:
+    """Tách và kiểm tra tên người gửi, tên file, kích thước file."""
     sender,first_sep,rest=body.partition("|")
     filename,last_sep,size=rest.rpartition("|")
     _check_name(sender)
@@ -163,7 +170,7 @@ def _file_metadata(body: str) -> dict:
     return {"sender":sender,"filename":filename,"filesize":int(size)}
 
 def _handle_connection(conn: socket.socket, addr, on_file_conn: Callable):
-    """Xử lý 1 kết nối TCP đến (chạy trong thread riêng)."""
+    """Liên tục nhận dữ liệu và phân loại MSG, FILE, BYE"""
     with _conn_lock:
         link=_links.get(conn)
         if link is None:
@@ -210,7 +217,7 @@ def _handle_connection(conn: socket.socket, addr, on_file_conn: Callable):
         _finish_link(link)
 
 def _route_incoming_message(sender_name: str, text: str):
-    """Phân luồng tin nhắn đến: hiển thị ngay hoặc lưu vào unread."""
+    """Lưu tin nhắn, xác định trạng thái chưa đọc và hiển thị."""
     with _conn_lock:
         is_unread=_current_peer!=sender_name
         message=f"[{sender_name}] {text}"
@@ -225,6 +232,7 @@ def _route_incoming_message(sender_name: str, text: str):
         _on_display(display_text)
    
 def _enable_keepalive(sock: socket.socket):
+    """Cấu hình TCP Keepalive để hỗ trợ phát hiện mất kết nối."""
     idle_seconds = 15
     interval_seconds = 3
     try:
@@ -241,6 +249,7 @@ def _enable_keepalive(sock: socket.socket):
         _on_display(f"[TCP] Hệ điều hành từ chối cấu hình keepalive: {err}")
 
 def _start_receiver(sock: socket.socket,addr,peer:str|None,on_file_conn):
+    """Tạo _Link, đăng ký kết nối khi biết tên và khởi chạy luồng nhận."""
     _enable_keepalive(sock)
     link=_Link(sock,peer)
     link.receiver=threading.Thread(
@@ -262,14 +271,15 @@ def _start_receiver(sock: socket.socket,addr,peer:str|None,on_file_conn):
             _close_socket(sock)
             raise
 
+
 def start_tcp_server(
     tcp_port: int,
     on_file_conn: Callable,
     stop_event: threading.Event,
 ):
     """
-    Mở TCP Server lắng nghe ở tcp_port.
-    Mỗi kết nối đến được tách ra 1 thread riêng (one thread per connection).
+    Mở cổng TCP và khởi chạy luồng lắng nghe.
+    Mỗi kết nối đến được tách ra 1 thread riêng.
     """
     global _stop_event
     listener=socket.create_server(("0.0.0.0",tcp_port),family=socket.AF_INET)
@@ -277,6 +287,7 @@ def start_tcp_server(
     _stop_event=stop_event
 
     def accept_loop():
+        """Liên tục chấp nhận kết nối mới và xử lý khi server dừng."""
         try:
             with listener:
                 while not stop_event.is_set():
@@ -309,6 +320,7 @@ def start_tcp_server(
 # ---------------------------------------------------------------------------
 
 def _dial(ip:str,port:int)->socket.socket:
+    """Tạo kết nối TCP đến IP và port của máy khác."""
     sock=socket.create_connection((ip,port),timeout=3)
     sock.settimeout(None)
     return sock
@@ -329,6 +341,7 @@ def _get_or_create_conn(ip: str, port: int, peer_name: str) -> socket.socket | N
         return None
 
 def open_chat(ip:str,port:int,peer_name:str)->bool:
+    """Thiết lập kết nối và mở giao diện chat với một người."""
     sock=_get_or_create_conn(ip,port,peer_name)
     if sock is None:
         return False
