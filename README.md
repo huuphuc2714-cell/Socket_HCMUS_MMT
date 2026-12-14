@@ -144,6 +144,6 @@ Mỗi gói tin gồm **4-byte length header** (big-endian uint32) + **payload UT
 
 | Người                  | File phụ trách                                                  |
 | ---------------------- | --------------------------------------------------------------- |
-| Trịnh Tuấn Phát        | `discovery.py`, `lanchat.py`                                    |
-| Nguyễn Trần Thành Phát | `tcp_chat.py`                                                   |
-| Mã Hữu Phúc            | `file_transfer.py`, `common.py`, `README.md`, GitHub, Wireshark |
+| Trịnh Tuấn Phát        | `discovery.py`, `lanchat.py`, báo cáo                           |
+| Nguyễn Trần Thành Phát | `tcp_chat.py`, Wireshark                                        |
+| Mã Hữu Phúc            | `file_transfer.py`, `common.py`, `README.md`, GitHub            |
