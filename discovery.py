@@ -1,3 +1,5 @@
+import json
+import os
 import ipaddress  # Xử lý địa chỉ IPv4 và subnet.
 import shutil  # Tìm chương trình ip hoặc PowerShell trên máy.
 import socket  #lib: sài socket
@@ -30,6 +32,35 @@ class DiscoveryRoute(NamedTuple):
 
 
 LIMITED_BROADCAST = "255.255.255.255"
+
+
+def _overlay_presence(cli, tag, username, tcp_port, status_ref, stop_event):
+    """Send HELLO only to online devices with the configured team tag."""
+    addresses = []
+    refresh_at = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        while not stop_event.is_set():
+            if time.monotonic() >= refresh_at:
+                addresses = []
+                try:
+                    output = subprocess.check_output(
+                        [cli, "status", "--json"], timeout=4, stderr=subprocess.DEVNULL
+                    )
+                    state = json.loads(output)
+                    for peer in (state.get("Peer") or {}).values():
+                        if peer.get("Online") and tag in (peer.get("Tags") or []):
+                            for ip in peer.get("TailscaleIPs") or []:
+                                if ipaddress.ip_address(ip).version == 4:
+                                    addresses.append(ip)
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    pass
+                refresh_at = time.monotonic() + 8
+            for ip in addresses:
+                try:
+                    sender.sendto(_hello(username, tcp_port, status_ref), (ip, UDP_PORT))
+                except OSError:
+                    continue
+            stop_event.wait(BROADCAST_INTERVAL)
 
 
 def _linux_lan_interfaces():
@@ -310,6 +341,18 @@ def start_discovery(
 
     if not (broadcast_addr and broadcast_addr.startswith("127.")):  # ko nhập bcast start w: "127."
         workers.append(threading.Thread(target=refresh_route, daemon=True))
+
+    tag = os.environ.get("LANCHAT_TEAM_TAG", "").strip()
+    if tag.startswith("tag:") and broadcast_addr is None:
+        cli = shutil.which("tailscale")
+        if cli:
+            workers.append(threading.Thread(
+                target=_overlay_presence,
+                args=(cli, tag, username, tcp_port, status_ref, stop_event),
+                daemon=True,
+            ))
+        else:
+            safe_print("[LAN] Thiếu lệnh tailscale trong PATH.")
 
     safe_print(f"[LAN] IP nguồn {route.source or 'tự động'} · Đích {route.destination} · UDP {UDP_PORT}")
 
